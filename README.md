@@ -1,58 +1,194 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Image Storage API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A small REST API for storing images: token authentication, PNG/JPEG uploads, and listing, downloading
+and deleting **your own** images. Built with Laravel 13, PostgreSQL and a queue worker.
 
-## About Laravel
+All three optional requirements of the task are implemented: it is designed for 100,000+ uploads a day,
+it compresses images in the background, and it never stores the same file twice.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+| Requirement | Where |
+| --- | --- |
+| Authentication | Sanctum bearer tokens: `POST /api/auth/register`, `/login`, `/logout` |
+| Protected upload route, PNG and JPEG only | `POST /api/images` - type detected from the file content |
+| Protected list of your images | `GET /api/images` - cursor pagination |
+| Protected route to get an image | `GET /api/images/{id}` - returns the file |
+| Protected route to delete an image | `DELETE /api/images/{id}` |
+| A user sees only their own images | Policy; someone else's image answers `404` |
+| File size up to 5 MB | Validation rule, plus matching PHP limits in Docker |
+| * 100,000+ uploads a day | Light upload request, queued processing, indexed queries - see [Scale](#scale-100000-uploads-a-day) |
+| * Compress without visible quality loss | Background conversion to WebP - see [Compression](#compression) |
+| * No duplicate storage | Content hashing - see [Deduplication](#deduplication) |
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Run it
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+### With Docker (PostgreSQL, web server and queue worker)
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+docker compose up --build
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Open <http://localhost:8000/docs> for the interactive API documentation (Swagger UI).
+The database is migrated automatically on start.
 
-## Contributing
+### Without Docker (PHP 8.3+ and Composer, SQLite)
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```bash
+composer setup                 # install, create .env, generate the key, migrate
+php artisan serve              # http://localhost:8000
+php artisan queue:work         # in a second terminal: runs the image optimization
+```
 
-## Code of Conduct
+PHP's own `upload_max_filesize` must be above 5 MB (the default is 2 MB), otherwise larger uploads are
+rejected by PHP before they reach the application.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+### Try it
 
-## Security Vulnerabilities
+```bash
+# 1. Register and keep the token
+TOKEN=$(curl -s http://localhost:8000/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Ikrom","email":"ikrom@example.com","password":"secret-password"}' \
+  | php -r 'echo json_decode(stream_get_contents(STDIN))->data->token;')
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+# 2. Upload, list, download, delete
+curl -H "Authorization: Bearer $TOKEN" -F image=@photo.jpg http://localhost:8000/api/images
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/images
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/images/{id} -o image.webp
+curl -H "Authorization: Bearer $TOKEN" -X DELETE http://localhost:8000/api/images/{id}
+```
 
-## License
+## API
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+| Method | Route | Purpose | Success |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | Create an account, returns a token | 201 |
+| POST | `/api/auth/login` | Returns a token | 200 |
+| POST | `/api/auth/logout` | Revokes the current token | 204 |
+| GET | `/api/images` | Your images, newest first (`per_page`, `cursor`) | 200 |
+| POST | `/api/images` | Upload one file in the `image` field | 201, or 200 if you already have this file |
+| GET | `/api/images/{id}` | The image file (supports `ETag` / `If-None-Match`) | 200 / 304 |
+| DELETE | `/api/images/{id}` | Delete your image | 204 |
+
+The full contract is in [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.0). A test keeps it in sync
+with the registered routes.
+
+## Design decisions
+
+### Data model
+
+```
+users 1 --- * images * --- 1 stored_files
+```
+
+* `stored_files` - one row per unique file content: SHA-256 `hash` (unique), disk, path, type, size.
+* `images` - what a user owns: a small record that points to a stored file. Its id is a ULID, so ids
+  are not guessable and sort by creation time.
+
+Splitting the two is what makes deduplication and per-user access independent of each other: the bytes
+are shared, the records are not.
+
+### Deduplication
+
+1. The upload is hashed (SHA-256 of the bytes).
+2. If a stored file with this hash exists, only a new `images` record is created. Nothing is written to disk.
+3. If the same user uploads the same file again, the existing record is returned with `200`.
+4. On delete the file is removed only when its last record is gone.
+
+Uploads, deletes and the optimization job for the same content take a short **per-hash lock**, so
+"check, then create" cannot race. The unique index on `hash` is the safety net behind the lock.
+Checked by hand: 40 parallel uploads of one new file by two users ended with one stored file, one
+optimization job and two image records.
+
+Deduplication is byte-exact. The same picture saved twice with different settings is two different
+files; detecting that needs perceptual hashing, which is a different problem with false positives.
+
+### Compression
+
+A queued job re-encodes every new file to **WebP**:
+
+* **JPEG** (already lossy) becomes lossy WebP, quality 82 (`UPLOADS_WEBP_QUALITY`).
+* **PNG** (screenshots, graphics, transparency) becomes **lossless** WebP - every pixel is kept. A test checks this.
+* EXIF orientation is applied to the pixels and metadata is stripped.
+* The result replaces the original **only if it is smaller**; otherwise the original stays.
+
+In a manual run with generated test images a 629 KB JPEG became 152 KB and a 94 KB PNG became 34 KB.
+Real photos usually save less.
+
+Consequence: an uploaded PNG or JPEG may be served as `image/webp`. The task allows changing the format,
+and the response always carries the real `Content-Type`. `mime_type`, `size` and `optimized` in the JSON
+describe the file as it is served now.
+
+The work is done by Laravel 13's own image component (`Illuminate\Image`, GD or Imagick via `IMAGE_DRIVER`).
+The format lives behind the `ImageOptimizer` contract, bound in `AppServiceProvider`, so switching to AVIF
+is a one-class change.
+
+### Scale: 100,000+ uploads a day
+
+That is about 1.2 uploads a second on average, with peaks well above it. What keeps it cheap:
+
+* **The upload request does little**: validate, hash, one file write, two inserts. The CPU-heavy
+  re-encoding runs on queue workers, which scale horizontally and independently of the web servers.
+* **Storage is content-addressed** (`images/ab/cd/<hash>.<ext>`), spread over 65,536 directories, on any
+  Laravel filesystem disk. Moving to S3-compatible storage is a config change (`UPLOADS_DISK`).
+* **The list uses cursor pagination** on an index `(user_id, id)`: page 5,000 costs the same as page 1.
+* **The API is stateless**; queue, cache and locks live in the database, so any number of app and
+  worker containers can run side by side.
+* **Limits**: uploads are rate-limited per user, login and registration per IP, and image dimensions are
+  capped (6,000 px per side) so a small file cannot decode into a huge bitmap in a worker.
+
+### Access control and security
+
+* Someone else's image answers `404`, not `403`, so the API does not reveal which ids exist.
+* The file type is detected from the content. The client's file name and `Content-Type` are not trusted,
+  and the stored path never contains user input.
+* Files are on a private disk and are only served through the API after the ownership check.
+  Laravel's built-in `/storage` file route is switched off for that disk.
+* Tokens expire (30 days by default) and are stored hashed. Login failures return one message for both
+  "wrong password" and "unknown e-mail".
+
+## What I would add for production
+
+* S3-compatible object storage, with downloads through short-lived signed URLs or a CDN instead of PHP.
+* Redis with Horizon for the queue and locks, with metrics and alerts on queue lag.
+* Error tracking (Sentry) and request metrics.
+* A scheduled sweep for files left without a record after a crash, and `sanctum:prune-expired`.
+* Per-user storage quotas, and resized variants (thumbnails) if clients need them.
+
+## Quality checks
+
+```bash
+composer check     # Rector (dry run), Pint (test mode), Larastan level 9 and the Pest tests
+composer lint      # apply the Rector and Pint fixes
+```
+
+* 90 tests cover every route including the failure cases: wrong type, a non-image renamed to `.png`,
+  oversized files, other users' images, duplicate uploads, shared files on delete, and the optimization job.
+* Architecture rules (`tests/Unit/ArchitectureTest.php`) keep the structure in place: final actions
+  with a single `handle()`, no `env()` outside config, no debug calls.
+* Tests run on SQLite locally and on **PostgreSQL** in CI (`.github/workflows/ci.yml`).
+
+## Project layout
+
+```
+app/Actions               One class per use case: Auth (AuthenticateUser, IssueAccessToken),
+                          Images (UploadImage, DeleteImage, OptimizeImage)
+app/Contracts             ImageOptimizer - the seam for the compression format
+app/Services/Images       WebpImageOptimizer - its implementation
+app/Jobs                  OptimizeStoredFile - runs OptimizeImage on the queue
+app/Http/Controllers      Thin: validate, call an action, return a resource
+app/Http/Requests         Validation
+app/Http/Resources        JSON shape of every answer
+app/Http/Responses        ImageFileResponse - the file download with ETag support
+app/Policies              ImagePolicy - ownership
+config/uploads.php        Upload limits and optimization settings
+docs/openapi.yaml         API contract
+```
+
+How the code is split:
+
+* **Controllers** contain no business logic and build no arrays by hand.
+* **Jobs** are just as thin: queue settings as attributes, and one call to an action.
+* **Actions** hold a use case that makes a decision or more than one write. A single Eloquent call
+  (creating the user on registration) stays in the controller - a class that only forwards a call adds nothing.
+* **Services** sit behind a contract when the implementation may be swapped (`ImageOptimizer`).
+* **Responses** come from API resources, a `Responsable` class and the exception handler in `bootstrap/app.php`.
