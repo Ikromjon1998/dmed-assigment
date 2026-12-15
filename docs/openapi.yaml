@@ -1,0 +1,463 @@
+openapi: 3.0.3
+
+info:
+  title: Image Storage API
+  version: 1.0.0
+  description: |
+    Upload PNG and JPEG images and manage your own uploads.
+
+    * Every `/api/images` route needs a bearer token from `/api/auth/login` or `/api/auth/register`.
+    * A user can only see and delete their own images. Someone else's image answers `404`.
+    * Files are limited to **5 MB**. Only **PNG** and **JPEG** are accepted; the type is detected from the file content.
+    * Identical files are stored once, no matter how many times or by how many users they are uploaded.
+    * After an upload a background job converts the file to **WebP** when that saves space, so an image
+      may be served as `image/webp`. `mime_type`, `size` and `optimized` always describe the file as it is served now.
+
+servers:
+  - url: /
+    description: This server
+
+tags:
+  - name: Auth
+  - name: Images
+
+paths:
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                  example: Ikrom
+                email:
+                  type: string
+                  format: email
+                  maxLength: 255
+                  example: ikrom@example.com
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+                  maxLength: 255
+                  example: secret-password
+                device_name:
+                  type: string
+                  maxLength: 255
+                  description: Optional label for the issued token.
+                  example: Ikrom's iPhone
+      responses:
+        '201':
+          description: Account created. The token can be used right away.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Get a token
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: ikrom@example.com
+                password:
+                  type: string
+                  format: password
+                  example: secret-password
+                device_name:
+                  type: string
+                  maxLength: 255
+                  description: Optional label for the issued token.
+                  example: Ikrom's iPhone
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Wrong e-mail or password. The answer is the same in both cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: These credentials do not match our records.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current token
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The token used for this request no longer works.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /api/images:
+    get:
+      tags: [Images]
+      summary: List your images
+      description: Newest first, with cursor pagination.
+      operationId: listImages
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          description: Value of `meta.next_cursor` or `meta.prev_cursor` from a previous page.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of images.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageCollection'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Images]
+      summary: Upload an image
+      description: |
+        Accepts one PNG or JPEG file of at most 5 MB.
+
+        If you have already uploaded exactly the same file, the existing image is returned with `200`
+        and nothing new is stored.
+      operationId: uploadImage
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: PNG or JPEG, at most 5 MB.
+      responses:
+        '201':
+          description: Image stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageResponse'
+        '200':
+          description: You already have this image; the existing record is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          description: The request body is larger than the server accepts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: The same file is being processed by another request. Retry shortly.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/images/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 01kcgx7r4yj0d9m3t6v8w2q5zb
+    get:
+      tags: [Images]
+      summary: Download an image
+      description: |
+        Returns the file itself. Send the `ETag` back in `If-None-Match` to get `304` when you
+        already have the current version.
+      operationId: showImage
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The image file.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Not modified.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Images]
+      summary: Delete an image
+      description: The file is removed from storage when no other user holds the same image.
+      operationId: deleteImage
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Image deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token from `/api/auth/login` or `/api/auth/register`.
+
+  responses:
+    Unauthenticated:
+      description: The token is missing, expired or revoked.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            message: Unauthenticated.
+    NotFound:
+      description: The image does not exist or belongs to another user.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            message: Not found.
+    ValidationError:
+      description: The input is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+    TooManyRequests:
+      description: Rate limit reached.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            message: Too Many Attempts.
+
+  schemas:
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Ikrom
+        email:
+          type: string
+          format: email
+          example: ikrom@example.com
+
+    AccessToken:
+      type: object
+      required: [token, token_type, expires_at, user]
+      properties:
+        token:
+          type: string
+          description: 'Shown only once. Send it in the header `Authorization: Bearer <token>`.'
+          example: 1|uH9Qp0cV3mJr8sYtW2xZa7bK5nLd4fGe6hTi1oPq
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        user:
+          $ref: '#/components/schemas/User'
+
+    AuthResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AccessToken'
+
+    Image:
+      type: object
+      required: [id, original_name, mime_type, size, optimized, url, created_at]
+      properties:
+        id:
+          type: string
+          example: 01kcgx7r4yj0d9m3t6v8w2q5zb
+        original_name:
+          type: string
+          example: holiday.jpg
+        mime_type:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+          description: Type of the file as it is served now.
+        size:
+          type: integer
+          description: Size in bytes of the file as it is served now.
+          example: 182734
+        optimized:
+          type: boolean
+          description: Whether the background optimization has finished for this file.
+        url:
+          type: string
+          format: uri
+          example: http://localhost:8000/api/images/01kcgx7r4yj0d9m3t6v8w2q5zb
+        created_at:
+          type: string
+          format: date-time
+
+    ImageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Image'
+
+    ImageCollection:
+      type: object
+      required: [data, links, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Image'
+        links:
+          type: object
+          properties:
+            first:
+              type: string
+              nullable: true
+            last:
+              type: string
+              nullable: true
+            prev:
+              type: string
+              nullable: true
+            next:
+              type: string
+              nullable: true
+        meta:
+          type: object
+          properties:
+            path:
+              type: string
+            per_page:
+              type: integer
+            next_cursor:
+              type: string
+              nullable: true
+            prev_cursor:
+              type: string
+              nullable: true
+
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+
+    ValidationError:
+      type: object
+      required: [message, errors]
+      properties:
+        message:
+          type: string
+          example: 'The image field must be a file of type: png, jpg, jpeg.'
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            image:
+              - 'The image field must be a file of type: png, jpg, jpeg.'

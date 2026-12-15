@@ -33,7 +33,9 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Off on purpose: images are served only through the API after
+            // the ownership check, never through Laravel's /storage route.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

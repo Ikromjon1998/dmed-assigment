@@ -1,9 +1,13 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "ikromjon1998/image-storage-api",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
-    "keywords": ["laravel", "framework"],
+    "description": "Image storage API: token auth, PNG/JPEG uploads, per-user access, WebP optimization and content deduplication.",
+    "keywords": [
+        "laravel",
+        "api",
+        "images"
+    ],
     "license": "MIT",
     "require": {
         "php": "^8.3",
@@ -22,7 +26,8 @@
         "nunomaduro/collision": "^8.6",
         "pestphp/pest": "^4.7",
         "pestphp/pest-plugin-laravel": "^4.1",
-        "phpunit/phpunit": "^12.5.12"
+        "phpunit/phpunit": "^12.5.12",
+        "rector/rector": "^2.9"
     },
     "autoload": {
         "psr-4": {
@@ -41,17 +46,23 @@
             "composer install",
             "@php -r \"file_exists('.env') || copy('.env.example', '.env');\"",
             "@php artisan key:generate",
-            "@php artisan migrate --force",
-            "npm install --ignore-scripts",
-            "npm run build"
-        ],
-        "dev": [
-            "Composer\\Config::disableProcessTimeout",
-            "@php artisan dev"
+            "@php -r \"file_exists('database/database.sqlite') || touch('database/database.sqlite');\"",
+            "@php artisan migrate --force"
         ],
         "test": [
             "@php artisan config:clear --ansi @no_additional_args",
-            "@php artisan test"
+            "pest"
+        ],
+        "lint": [
+            "rector process",
+            "pint"
+        ],
+        "analyse": "phpstan analyse --memory-limit=1G",
+        "check": [
+            "rector process --dry-run",
+            "pint --test",
+            "@analyse",
+            "@test"
         ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
