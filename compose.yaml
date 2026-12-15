@@ -1,0 +1,68 @@
+# Local environment: `docker compose up --build`, then open http://localhost:8000
+#
+# The values below are for local use only. In a real deployment APP_KEY and
+# the database password come from a secret store, and APP_DEBUG is off.
+
+x-app: &app
+    build: .
+    environment: &app-env
+        APP_NAME: Image Storage API
+        APP_ENV: local
+        APP_DEBUG: "true"
+        APP_URL: http://localhost:8000
+        # Throwaway key for the local demo. Never reuse it anywhere else.
+        APP_KEY: base64:Z0xvY2FsRGVtb0tleU9ubHlOZXZlclJldXNlSXQhISE=
+        LOG_CHANNEL: stderr
+        DB_CONNECTION: pgsql
+        DB_HOST: db
+        DB_PORT: "5432"
+        DB_DATABASE: images
+        DB_USERNAME: images
+        DB_PASSWORD: secret
+        # Queue, cache and locks live in PostgreSQL: one dependency less to run.
+        QUEUE_CONNECTION: database
+        CACHE_STORE: database
+        SESSION_DRIVER: array
+    volumes:
+        # The web server and the worker must see the same image files.
+        - images:/app/storage/app/private
+    depends_on:
+        migrate:
+            condition: service_completed_successfully
+
+services:
+    app:
+        <<: *app
+        ports:
+            - "8000:8000"
+
+    worker:
+        <<: *app
+        command: php artisan queue:work --tries=3 --max-time=3600
+        restart: unless-stopped
+
+    migrate:
+        <<: *app
+        command: php artisan migrate --force
+        restart: "no"
+        depends_on:
+            db:
+                condition: service_healthy
+
+    db:
+        image: postgres:17-alpine
+        environment:
+            POSTGRES_DB: images
+            POSTGRES_USER: images
+            POSTGRES_PASSWORD: secret
+        volumes:
+            - db:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U images -d images"]
+            interval: 3s
+            timeout: 3s
+            retries: 20
+
+volumes:
+    images:
+    db:
