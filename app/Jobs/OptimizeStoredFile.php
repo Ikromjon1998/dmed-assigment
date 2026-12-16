@@ -13,10 +13,8 @@ use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\Attributes\Tries;
 
 /**
- * Runs the image optimization on the queue, so the upload request stays fast.
- *
- * The timeout stays below the queue's `retry_after` (90 seconds), otherwise a
- * slow job would be handed to a second worker while the first is still busy.
+ * The timeout stays below the queue's `retry_after`, otherwise a slow job
+ * would be handed to a second worker while the first is still busy.
  */
 #[Tries(3)]
 #[Backoff([10, 60])]

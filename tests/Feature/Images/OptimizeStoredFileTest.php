@@ -2,7 +2,9 @@
 
 use App\Contracts\ImageOptimizer;
 use App\Data\OptimizedImage;
+use App\Http\Responses\ImageFileResponse;
 use App\Jobs\OptimizeStoredFile;
+use App\Models\Image;
 use App\Models\StoredFile;
 use App\Models\User;
 use Illuminate\Queue\Attributes\Timeout;
@@ -60,7 +62,7 @@ it('replaces a JPEG with a smaller WebP', function (): void {
         ->and($storedFile->size)->toBeLessThan(strlen($contents))
         ->and($storedFile->size)->toBe($disk->size($storedFile->path))
         ->and($storedFile->original_size)->toBe(strlen($contents))
-        ->and($storedFile->isOptimized())->toBeTrue();
+        ->and($storedFile->isProcessed())->toBeTrue();
 
     $disk->assertMissing($originalPath);
     expect($disk->allFiles())->toHaveCount(1);
@@ -86,8 +88,8 @@ it('keeps the original when there is no smaller version', function (): void {
 
     expect($storedFile->refresh()->mime_type)->toBe('image/jpeg')
         ->and($storedFile->size)->toBe(strlen($contents))
-        ->and($storedFile->isOptimized())->toBeTrue()
-        ->and($storedFile->contents())->toBe($contents);
+        ->and($storedFile->isProcessed())->toBeTrue()
+        ->and(Storage::disk(config('uploads.disk'))->get($storedFile->path))->toBe($contents);
 });
 
 it('does nothing when it runs a second time', function (): void {
@@ -164,7 +166,7 @@ it('serves the optimized version after an upload', function (): void {
 
     $this->getJson('/api/images')
         ->assertJsonPath('data.0.mime_type', 'image/webp')
-        ->assertJsonPath('data.0.optimized', true);
+        ->assertJsonPath('data.0.processed', true);
 
     $response = $this->get("/api/images/{$id}")
         ->assertOk()
@@ -189,16 +191,18 @@ it('still deduplicates after the file was converted', function (): void {
         ->and(Storage::disk(config('uploads.disk'))->allFiles())->toHaveCount(1);
 });
 
-it('lets a request that loaded the record before the swap still find the file', function (): void {
+it('serves the new file to a request that loaded the record before the swap', function (): void {
     $storedFile = storeFile(jpegPhoto(), 'jpg', 'image/jpeg');
+    $image = Image::factory()->for($storedFile)->create();
 
     // A download request has already loaded the record...
-    $loadedEarlier = StoredFile::sole();
+    $loadedEarlier = Image::with('storedFile')->findOrFail($image->id);
 
     // ...when the job swaps the file for its WebP version.
     OptimizeStoredFile::dispatchSync($storedFile);
 
-    expect(Storage::disk(config('uploads.disk'))->exists($loadedEarlier->path))->toBeFalse()
-        ->and($loadedEarlier->existingPath())->toBe(StoredFile::pathFor($storedFile->hash, 'webp'))
-        ->and($loadedEarlier->mime_type)->toBe('image/webp');
+    $response = (new ImageFileResponse($loadedEarlier))->toResponse(request());
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($response->headers->get('Content-Type'))->toBe('image/webp');
 });

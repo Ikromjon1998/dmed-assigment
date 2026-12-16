@@ -15,9 +15,7 @@ final class DeleteImage
      */
     public function handle(Image $image): void
     {
-        $hash = $image->storedFile->hash;
-
-        StoredFile::lockFor($hash)->block(10, function () use ($image): void {
+        StoredFile::withLock($image->storedFile->hash, function () use ($image): void {
             $orphan = DB::transaction(function () use ($image): ?StoredFile {
                 $image->delete();
 

@@ -11,13 +11,8 @@ use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
-        // The rest of the application depends on the ImageOptimizer contract
-        // only, so the output format can be swapped in this one place.
         $this->app->bind(ImageOptimizer::class, WebpImageOptimizer::class);
 
         $this->app->when(WebpImageOptimizer::class)
@@ -25,9 +20,6 @@ class AppServiceProvider extends ServiceProvider
             ->giveConfig('uploads.optimization.webp_quality');
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         // Slows down password guessing and mass registration.

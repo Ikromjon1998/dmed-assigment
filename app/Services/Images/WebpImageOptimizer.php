@@ -20,15 +20,17 @@ final readonly class WebpImageOptimizer implements ImageOptimizer
     ) {}
 
     /**
-     * Laravel's image component applies the EXIF orientation to the pixels
-     * while decoding and writes the result without metadata, so the image
-     * still looks right and carries no private data.
+     * The EXIF orientation is applied to the pixels while decoding, and GD
+     * writes no metadata, so the image still looks right and carries no
+     * private data such as GPS positions. GD is pinned on purpose: Imagick
+     * would copy the EXIF block into the WebP file.
      */
     public function optimize(string $contents, string $mimeType): ?OptimizedImage
     {
         try {
             $webp = $this->images
                 ->fromBytes($contents)
+                ->usingGd()
                 ->optimize(format: 'webp', quality: $this->qualityFor($mimeType))
                 ->toBytes();
         } catch (ImageException) {
@@ -41,10 +43,9 @@ final readonly class WebpImageOptimizer implements ImageOptimizer
     }
 
     /**
-     * PNG is a lossless format, typically used for screenshots, graphics and
-     * transparency, where lossy artefacts are easy to see - so it stays
-     * lossless. JPEG is already lossy, so a high-quality lossy WebP is
-     * visually the same and much smaller.
+     * PNGs (screenshots, graphics) show lossy artefacts easily, so they stay
+     * lossless. JPEG is already lossy, so a high-quality lossy WebP looks the
+     * same and is much smaller.
      */
     private function qualityFor(string $mimeType): int
     {

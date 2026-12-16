@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Images;
 
+use App\Enums\ImageType;
 use App\Http\Requests\AuthenticatedRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\Rule;
@@ -10,13 +11,6 @@ use LogicException;
 
 class StoreImageRequest extends AuthenticatedRequest
 {
-    /**
-     * Only PNG and JPEG are accepted (task requirement).
-     *
-     * @var list<string>
-     */
-    private const array ALLOWED_TYPES = ['png', 'jpg', 'jpeg'];
-
     /**
      * @return array<string, array<int, mixed>>
      */
@@ -27,15 +21,12 @@ class StoreImageRequest extends AuthenticatedRequest
         return [
             'image' => [
                 'required',
-                File::types(self::ALLOWED_TYPES)->max(config()->integer('uploads.max_kilobytes')),
+                File::types(ImageType::mimeTypes())->max(config()->integer('uploads.max_kilobytes')),
                 Rule::dimensions()->maxWidth($maxDimension)->maxHeight($maxDimension),
             ],
         ];
     }
 
-    /**
-     * The validated upload.
-     */
     public function upload(): UploadedFile
     {
         $file = $this->file('image');

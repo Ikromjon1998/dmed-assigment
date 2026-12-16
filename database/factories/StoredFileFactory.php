@@ -27,7 +27,7 @@ class StoredFileFactory extends Factory
             'mime_type' => 'image/png',
             'size' => $size,
             'original_size' => $size,
-            'optimized_at' => null,
+            'processed_at' => null,
         ];
     }
 }

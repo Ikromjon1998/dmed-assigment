@@ -44,6 +44,7 @@ arch('resources')
     ->toExtend(JsonResource::class)
     ->toHaveSuffix('Resource');
 
-arch('models')
+arch('models hold data and never touch the disk')
     ->expect('App\Models')
-    ->toExtend(Model::class);
+    ->toExtend(Model::class)
+    ->not->toUse(Storage::class);

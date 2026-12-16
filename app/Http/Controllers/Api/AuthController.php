@@ -39,7 +39,6 @@ class AuthController extends Controller
 
     public function logout(AuthenticatedRequest $request): Response
     {
-        // Revokes only the token used for this request.
         $request->user()->currentAccessToken()->delete();
 
         return response()->noContent();

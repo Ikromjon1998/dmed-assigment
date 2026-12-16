@@ -18,7 +18,7 @@ it('lists only the images of the current user, newest first', function (): void 
         ->assertJsonCount(2, 'data')
         ->assertJsonPath('data.0.id', $newer->id)
         ->assertJsonPath('data.1.id', $older->id)
-        ->assertJsonStructure(['data' => [['id', 'original_name', 'mime_type', 'size', 'optimized', 'url', 'created_at']]]);
+        ->assertJsonStructure(['data' => [['id', 'original_name', 'mime_type', 'size', 'processed', 'url', 'created_at']]]);
 });
 
 it('returns an empty list for a user without images', function (): void {

@@ -22,7 +22,9 @@ return new class extends Migration
             $table->string('mime_type');
             $table->unsignedBigInteger('size');
             $table->unsignedBigInteger('original_size');
-            $table->timestamp('optimized_at')->nullable();
+            // Set when the optimization job is done with the file, whether or
+            // not it found a smaller version.
+            $table->timestamp('processed_at')->nullable();
             $table->timestamps();
         });
     }

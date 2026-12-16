@@ -108,17 +108,18 @@ A queued job re-encodes every new file to **WebP**:
 
 * **JPEG** (already lossy) becomes lossy WebP, quality 82 (`UPLOADS_WEBP_QUALITY`).
 * **PNG** (screenshots, graphics, transparency) becomes **lossless** WebP - every pixel is kept. A test checks this.
-* EXIF orientation is applied to the pixels and metadata is stripped.
+* EXIF orientation is applied to the pixels and metadata (such as GPS positions) is dropped. The optimizer
+  always uses GD for this: Imagick would copy the EXIF block into the WebP file. A test checks this.
 * The result replaces the original **only if it is smaller**; otherwise the original stays.
 
 In a manual run with generated test images a 629 KB JPEG became 152 KB and a 94 KB PNG became 34 KB.
 Real photos usually save less.
 
 Consequence: an uploaded PNG or JPEG may be served as `image/webp`. The task allows changing the format,
-and the response always carries the real `Content-Type`. `mime_type`, `size` and `optimized` in the JSON
-describe the file as it is served now.
+and the response always carries the real `Content-Type`. `mime_type` and `size` in the JSON describe the
+file as it is served now; `processed` tells whether the background job is done with it.
 
-The work is done by Laravel 13's own image component (`Illuminate\Image`, GD or Imagick via `IMAGE_DRIVER`).
+The work is done by Laravel 13's own image component (`Illuminate\Image`) with the GD driver.
 The format lives behind the `ImageOptimizer` contract, bound in `AppServiceProvider`, so switching to AVIF
 is a one-class change.
 
@@ -143,8 +144,8 @@ That is about 1.2 uploads a second on average, with peaks well above it. What ke
   and the stored path never contains user input.
 * Files are on a private disk and are only served through the API after the ownership check.
   Laravel's built-in `/storage` file route is switched off for that disk.
-* Tokens expire (30 days by default) and are stored hashed. Login failures return one message for both
-  "wrong password" and "unknown e-mail".
+* Tokens expire (30 days by default) and are stored hashed. A failed login returns the same message after
+  the same time for a wrong password and an unknown e-mail, so it does not reveal registered addresses.
 
 ## What I would add for production
 
@@ -161,10 +162,10 @@ composer check     # Rector (dry run), Pint (test mode), Larastan level 9 and th
 composer lint      # apply the Rector and Pint fixes
 ```
 
-* 90 tests cover every route including the failure cases: wrong type, a non-image renamed to `.png`,
+* 93 tests cover every route including the failure cases: wrong type, a non-image renamed to `.png`,
   oversized files, other users' images, duplicate uploads, shared files on delete, and the optimization job.
 * Architecture rules (`tests/Unit/ArchitectureTest.php`) keep the structure in place: final actions
-  with a single `handle()`, no `env()` outside config, no debug calls.
+  with a single `handle()`, models that never touch the disk, no `env()` outside config, no debug calls.
 * Tests run on SQLite locally and on **PostgreSQL** in CI (`.github/workflows/ci.yml`).
 
 ## Project layout
@@ -172,6 +173,7 @@ composer lint      # apply the Rector and Pint fixes
 ```
 app/Actions               One class per use case: Auth (AuthenticateUser, IssueAccessToken),
                           Images (UploadImage, DeleteImage, OptimizeImage)
+app/Enums                 ImageType - the accepted upload formats, used by validation and storage
 app/Contracts             ImageOptimizer - the seam for the compression format
 app/Services/Images       WebpImageOptimizer - its implementation
 app/Jobs                  OptimizeStoredFile - runs OptimizeImage on the queue
@@ -190,5 +192,6 @@ How the code is split:
 * **Jobs** are just as thin: queue settings as attributes, and one call to an action.
 * **Actions** hold a use case that makes a decision or more than one write. A single Eloquent call
   (creating the user on registration) stays in the controller - a class that only forwards a call adds nothing.
+* **Models** hold data and relations. Reading and writing files happens in actions and responses.
 * **Services** sit behind a contract when the implementation may be swapped (`ImageOptimizer`).
 * **Responses** come from API resources, a `Responsable` class and the exception handler in `bootstrap/app.php`.
