@@ -7,11 +7,8 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * A request on a route behind "auth:sanctum".
- *
- * Such a request always has a user, so `user()` says exactly that: it
- * returns a User, never null. Controllers can use the familiar
- * `$request->user()` without null checks.
+ * For routes behind "auth:sanctum": `user()` returns a User, never null, so
+ * controllers need no null checks.
  */
 class AuthenticatedRequest extends FormRequest
 {

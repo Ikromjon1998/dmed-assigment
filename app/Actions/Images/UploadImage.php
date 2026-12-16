@@ -2,6 +2,7 @@
 
 namespace App\Actions\Images;
 
+use App\Enums\ImageType;
 use App\Jobs\OptimizeStoredFile;
 use App\Models\Image;
 use App\Models\StoredFile;
@@ -15,18 +16,6 @@ use RuntimeException;
 final class UploadImage
 {
     /**
-     * Stored file extension per accepted content type.
-     *
-     * @var array<string, string>
-     */
-    private const array EXTENSIONS = [
-        'image/png' => 'png',
-        'image/jpeg' => 'jpg',
-    ];
-
-    /**
-     * Store an uploaded image for the user.
-     *
      * The file content is identified by its SHA-256 hash. Content that is
      * already stored is never written again - the user just gets a record
      * that points to it. Uploading the same image twice returns the existing
@@ -40,26 +29,9 @@ final class UploadImage
             throw new RuntimeException('Could not read the uploaded file.');
         }
 
-        // One writer per content hash at a time. Inside the lock the
-        // "does it exist? - then create it" check cannot race with another
-        // upload, a delete or the optimization job for the same content.
-        $lock = StoredFile::lockFor($hash);
-        $lock->block(10);
-
-        try {
-            $image = DB::transaction(function () use ($user, $file, $hash): Image {
-                $storedFile = StoredFile::firstWhere('hash', $hash) ?? $this->store($file, $hash);
-
-                return $user->images()
-                    ->firstOrCreate(
-                        ['stored_file_id' => $storedFile->id],
-                        ['original_name' => $file->getClientOriginalName()],
-                    )
-                    ->setRelation('storedFile', $storedFile);
-            });
-        } finally {
-            $lock->release();
-        }
+        // Under the lock, "does it exist? - then create it" cannot race with
+        // another upload, a delete or the optimization job for this content.
+        $image = StoredFile::withLock($hash, fn (): Image => $this->createRecords($user, $file, $hash));
 
         // Queued only for new content, after the transaction is committed and
         // the lock is released (the job takes the same lock).
@@ -70,6 +42,20 @@ final class UploadImage
         return $image;
     }
 
+    private function createRecords(User $user, UploadedFile $file, string $hash): Image
+    {
+        return DB::transaction(function () use ($user, $file, $hash): Image {
+            $storedFile = StoredFile::firstWhere('hash', $hash) ?? $this->store($file, $hash);
+
+            return $user->images()
+                ->firstOrCreate(
+                    ['stored_file_id' => $storedFile->id],
+                    ['original_name' => $file->getClientOriginalName()],
+                )
+                ->setRelation('storedFile', $storedFile);
+        });
+    }
+
     private function store(UploadedFile $file, string $hash): StoredFile
     {
         $diskName = config()->string('uploads.disk');
@@ -78,10 +64,10 @@ final class UploadImage
         // Type and extension come from the detected content, never from the
         // client-supplied file name or Content-Type header.
         $mimeType = (string) $file->getMimeType();
-        $extension = self::EXTENSIONS[$mimeType]
+        $type = ImageType::tryFrom($mimeType)
             ?? throw new InvalidArgumentException("Unsupported image type [{$mimeType}].");
 
-        $path = StoredFile::pathFor($hash, $extension);
+        $path = StoredFile::pathFor($hash, $type->extension());
 
         // The row is created first and the file is written inside the same
         // transaction: if the write fails, the row is rolled back with it.
@@ -89,7 +75,7 @@ final class UploadImage
             'hash' => $hash,
             'disk' => $diskName,
             'path' => $path,
-            'mime_type' => $mimeType,
+            'mime_type' => $type->value,
             'size' => $size,
             'original_size' => $size,
         ]);

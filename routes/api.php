@@ -16,8 +16,7 @@ Route::name('api.')->group(function (): void {
         Route::post('logout', 'logout')->middleware('auth:sanctum')->name('logout');
     });
 
-    // index, store, show and destroy. Images are never edited, so there is
-    // no update route.
+    // Images are never edited, so there is no update route.
     Route::apiResource('images', ImageController::class)
         ->except('update')
         ->middleware('auth:sanctum')

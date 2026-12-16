@@ -16,9 +16,6 @@ use Illuminate\Support\Facades\Gate;
 
 class ImageController extends Controller
 {
-    /**
-     * List the current user's images, newest first.
-     */
     public function index(IndexImagesRequest $request): AnonymousResourceCollection
     {
         $images = $request->user()
@@ -31,20 +28,15 @@ class ImageController extends Controller
     }
 
     /**
-     * Upload an image.
-     *
-     * The resource answers 201 for a new record and 200 when the user has
-     * already uploaded exactly the same file (Laravel derives the status
-     * from the model's `wasRecentlyCreated` flag).
+     * Answers 201 for a new record and 200 when the user has already uploaded
+     * exactly the same file (Laravel derives the status from the model's
+     * `wasRecentlyCreated` flag).
      */
     public function store(StoreImageRequest $request, UploadImage $uploadImage): ImageResource
     {
         return ImageResource::make($uploadImage->handle($request->user(), $request->upload()));
     }
 
-    /**
-     * Return the image file itself.
-     */
     public function show(Image $image): ImageFileResponse
     {
         Gate::authorize('view', $image);

@@ -11,7 +11,7 @@ info:
     * Files are limited to **5 MB**. Only **PNG** and **JPEG** are accepted; the type is detected from the file content.
     * Identical files are stored once, no matter how many times or by how many users they are uploaded.
     * After an upload a background job converts the file to **WebP** when that saves space, so an image
-      may be served as `image/webp`. `mime_type`, `size` and `optimized` always describe the file as it is served now.
+      may be served as `image/webp`. `mime_type`, `size` and `processed` always describe the file as it is served now.
 
 servers:
   - url: /
@@ -367,7 +367,7 @@ components:
 
     Image:
       type: object
-      required: [id, original_name, mime_type, size, optimized, url, created_at]
+      required: [id, original_name, mime_type, size, processed, url, created_at]
       properties:
         id:
           type: string
@@ -383,9 +383,11 @@ components:
           type: integer
           description: Size in bytes of the file as it is served now.
           example: 182734
-        optimized:
+        processed:
           type: boolean
-          description: Whether the background optimization has finished for this file.
+          description: >-
+            Whether the background optimization has finished for this file, whether or not it found a smaller
+            version. Until then `mime_type` and `size` may still change.
         url:
           type: string
           format: uri
@@ -451,7 +453,7 @@ components:
       properties:
         message:
           type: string
-          example: 'The image field must be a file of type: png, jpg, jpeg.'
+          example: 'The image field must be a file of type: image/png, image/jpeg.'
         errors:
           type: object
           additionalProperties:
@@ -460,4 +462,4 @@ components:
               type: string
           example:
             image:
-              - 'The image field must be a file of type: png, jpg, jpeg.'
+              - 'The image field must be a file of type: image/png, image/jpeg.'

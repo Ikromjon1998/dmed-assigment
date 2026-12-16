@@ -83,6 +83,16 @@ it('applies the EXIF orientation before the metadata is dropped', function (): v
     expect(getimagesizefromstring($optimized->contents))->toMatchArray([0 => 300, 1 => 400]);
 });
 
+it('drops the metadata even when the app is configured for Imagick', function (): void {
+    // Imagick would copy the EXIF block into the WebP file.
+    config(['images.default' => 'imagick']);
+
+    $optimized = optimizer()->optimize(withExifOrientation(jpegPhoto(width: 400, height: 300), 6), 'image/jpeg');
+
+    expect($optimized)->not->toBeNull()
+        ->and($optimized->contents)->not->toContain('EXIF');
+});
+
 it('returns null when the WebP version would not be smaller', function (): void {
     $alreadySmall = encodeImage(drawTestImage(1, 320, 240), fn ($image): bool => imagejpeg($image, null, 10));
 

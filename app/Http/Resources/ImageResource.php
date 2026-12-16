@@ -23,7 +23,7 @@ class ImageResource extends JsonResource
             // change once the background optimization has converted it.
             'mime_type' => $this->storedFile->mime_type,
             'size' => $this->storedFile->size,
-            'optimized' => $this->storedFile->isOptimized(),
+            'processed' => $this->storedFile->isProcessed(),
             'url' => route('api.images.show', $this->id),
             'created_at' => $this->created_at,
         ];

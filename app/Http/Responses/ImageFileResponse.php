@@ -17,20 +17,28 @@ final readonly class ImageFileResponse implements Responsable
     public function toResponse($request): Response
     {
         $storedFile = $this->image->storedFile;
-        $path = $storedFile->existingPath() ?? abort(Response::HTTP_NOT_FOUND);
+        $disk = Storage::disk($storedFile->disk);
+
+        // The optimization job may have replaced the file since this record
+        // was loaded, so a missing file is looked up once more.
+        if (! $disk->exists($storedFile->path)) {
+            $storedFile->refresh();
+        }
+
+        abort_unless($disk->exists($storedFile->path), Response::HTTP_NOT_FOUND);
 
         // The path contains the content hash and the current format, so it
         // is a ready-made validator: it changes exactly when the bytes do.
         $headers = [
             'Content-Type' => $storedFile->mime_type,
             'Cache-Control' => 'private, no-cache',
-            'ETag' => '"'.hash('xxh128', $path).'"',
+            'ETag' => '"'.hash('xxh128', $storedFile->path).'"',
         ];
 
         if (in_array($headers['ETag'], $request->getETags(), true)) {
             return response('', Response::HTTP_NOT_MODIFIED, $headers);
         }
 
-        return Storage::disk($storedFile->disk)->response($path, $this->image->downloadName(), $headers);
+        return $disk->response($storedFile->path, $this->image->downloadName(), $headers);
     }
 }

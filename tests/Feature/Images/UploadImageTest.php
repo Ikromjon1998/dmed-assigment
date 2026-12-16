@@ -29,7 +29,7 @@ it('stores a PNG', function (): void {
         'original_name' => 'diagram.png',
         'mime_type' => 'image/png',
         'size' => strlen($contents),
-        'optimized' => false,
+        'processed' => false,
         'url' => route('api.images.show', $image),
     ]]);
 

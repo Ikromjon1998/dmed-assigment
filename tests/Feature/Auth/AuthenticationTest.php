@@ -2,6 +2,7 @@
 
 use App\Actions\Auth\IssueAccessToken;
 use App\Models\User;
+use Illuminate\Support\Sleep;
 
 describe('register', function (): void {
     it('creates a user and returns a working token', function (): void {
@@ -54,6 +55,9 @@ describe('register', function (): void {
 });
 
 describe('login', function (): void {
+    // Failed logins are padded to a fixed time; the tests should not wait for it.
+    beforeEach(fn () => Sleep::fake());
+
     it('returns a token for valid credentials', function (): void {
         $user = User::factory()->create(['password' => 'secret-password']);
 
@@ -111,6 +115,25 @@ describe('login', function (): void {
             ->assertUnauthorized()
             ->assertExactJson(['message' => 'These credentials do not match our records.']);
     })->with(['ikrom@example.com', 'nobody@example.com']);
+
+    it('pads failed logins to a fixed time, whether or not the e-mail exists', function (): void {
+        User::factory()->create(['email' => 'ikrom@example.com', 'password' => 'secret-password']);
+
+        foreach (['ikrom@example.com', 'nobody@example.com'] as $email) {
+            $this->postJson('/api/auth/login', ['email' => $email, 'password' => 'wrong-password'])
+                ->assertUnauthorized();
+        }
+
+        Sleep::assertSleptTimes(2);
+    });
+
+    it('does not delay a successful login', function (): void {
+        $user = User::factory()->create(['password' => 'secret-password']);
+
+        $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => 'secret-password'])->assertOk();
+
+        Sleep::assertNeverSlept();
+    });
 
     it('limits repeated attempts', function (): void {
         foreach (range(1, 10) as $attempt) {

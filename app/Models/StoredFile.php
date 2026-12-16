@@ -2,17 +2,15 @@
 
 namespace App\Models;
 
-use App\Data\OptimizedImage;
+use Closure;
 use Database\Factories\StoredFileFactory;
-use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Storage;
-use RuntimeException;
 
 /**
  * A unique file content on disk, shared by every image record that uploaded it.
@@ -24,18 +22,17 @@ use RuntimeException;
  * @property string $mime_type
  * @property int $size
  * @property int $original_size
- * @property Carbon|null $optimized_at
+ * @property Carbon|null $processed_at
  */
-#[Fillable(['hash', 'disk', 'path', 'mime_type', 'size', 'original_size', 'optimized_at'])]
+#[Fillable(['hash', 'disk', 'path', 'mime_type', 'size', 'original_size', 'processed_at'])]
 class StoredFile extends Model
 {
     /** @use HasFactory<StoredFileFactory> */
     use HasFactory;
 
-    /**
-     * How long a per-content lock may be held before it expires on its own.
-     */
-    private const int LOCK_SECONDS = 30;
+    private const int LOCK_TTL_SECONDS = 30;
+
+    private const int LOCK_WAIT_SECONDS = 10;
 
     /**
      * @return HasMany<Image, $this>
@@ -46,10 +43,8 @@ class StoredFile extends Model
     }
 
     /**
-     * Content-addressed location of a file.
-     *
-     * Two directory levels (256 x 256) keep every directory small even with
-     * millions of files.
+     * Content-addressed location of a file. Two directory levels (256 x 256)
+     * keep every directory small even with millions of files.
      */
     public static function pathFor(string $hash, string $extension): string
     {
@@ -57,79 +52,40 @@ class StoredFile extends Model
     }
 
     /**
-     * Mutex for everything that creates, replaces or removes the file with
-     * this content hash, so uploads, deletes and optimization never interleave.
-     */
-    public static function lockFor(string $hash): Lock
-    {
-        return Cache::lock("stored-file:{$hash}", self::LOCK_SECONDS);
-    }
-
-    public function isOptimized(): bool
-    {
-        return $this->optimized_at !== null;
-    }
-
-    public function markAsOptimized(): void
-    {
-        $this->update(['optimized_at' => now()]);
-    }
-
-    /**
-     * The bytes on disk, or null when the file is gone.
-     */
-    public function contents(): ?string
-    {
-        return Storage::disk($this->disk)->get($this->path);
-    }
-
-    /**
-     * Switch to an optimized version of the same image.
+     * Run the callback while holding the lock for this content hash, so that
+     * uploads, deletes and the optimization of the same file never interleave.
      *
-     * The order keeps the image safe: write the new file, point the record to
-     * it, then remove the old file. A crash in between can leave a spare file
-     * behind, but never a record without a file.
+     * @template TReturn
+     *
+     * @param  Closure(): TReturn  $callback
+     * @return TReturn
+     *
+     * @throws LockTimeoutException
      */
-    public function replaceWith(OptimizedImage $optimized): void
+    public static function withLock(string $hash, Closure $callback): mixed
     {
-        $disk = Storage::disk($this->disk);
-        $oldPath = $this->path;
-        $newPath = self::pathFor($this->hash, $optimized->extension);
+        $lock = Cache::lock("stored-file:{$hash}", self::LOCK_TTL_SECONDS);
+        $lock->block(self::LOCK_WAIT_SECONDS);
 
-        if (! $disk->put($newPath, $optimized->contents)) {
-            throw new RuntimeException("Could not write optimized image [{$newPath}].");
-        }
-
-        $this->update([
-            'path' => $newPath,
-            'mime_type' => $optimized->mimeType,
-            'size' => $optimized->size(),
-            'optimized_at' => now(),
-        ]);
-
-        if ($oldPath !== $newPath) {
-            $disk->delete($oldPath);
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
         }
     }
 
     /**
-     * Path of the file as it exists right now, or null when it is gone.
-     *
-     * The optimization job may swap the file for its WebP version between the
-     * moment this record was loaded and the moment the bytes are read, so a
-     * missing file is looked up once more with fresh data.
+     * Whether the optimization job has finished with this file, whether or
+     * not it found a smaller version.
      */
-    public function existingPath(): ?string
+    public function isProcessed(): bool
     {
-        $disk = Storage::disk($this->disk);
+        return $this->processed_at !== null;
+    }
 
-        if ($disk->exists($this->path)) {
-            return $this->path;
-        }
-
-        $this->refresh();
-
-        return $disk->exists($this->path) ? $this->path : null;
+    public function markAsProcessed(): void
+    {
+        $this->update(['processed_at' => now()]);
     }
 
     /**
@@ -140,7 +96,7 @@ class StoredFile extends Model
         return [
             'size' => 'integer',
             'original_size' => 'integer',
-            'optimized_at' => 'datetime',
+            'processed_at' => 'datetime',
         ];
     }
 }
